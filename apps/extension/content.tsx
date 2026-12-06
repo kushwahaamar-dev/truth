@@ -93,9 +93,9 @@ const processTweet = async (article: HTMLElement) => {
     console.log(`🔍 TruthBlink: API response for "${text.substring(0, 30)}...":`, data.found ? `MATCHED: ${data.question}` : "No match");
 
     if (data.found && data.marketId) {
-      // Construct blinkUrl from marketId if not provided
-      const blinkUrl = data.blinkUrl || `${API_BASE}/api/actions/bet?marketId=${data.marketId}`;
-      console.log(`✅ TruthBlink: Injecting button for market: ${data.question}`);
+      const blinkUrl =
+        data.blinkUrl ||
+        `${API_BASE}/api/actions/bet?marketId=${encodeURIComponent(data.marketId)}`;
       injectButton(article, { ...data, blinkUrl });
     }
   } catch (error) {
@@ -319,21 +319,33 @@ const BetButton = ({
   );
 };
 
-// Debounced processing queue
-let processQueue: HTMLElement[] = [];
-let processTimeout: NodeJS.Timeout | null = null;
+// Debounced O(1) processing queue with continuous batch draining
+const processQueue = new Set<HTMLElement>();
+let processTimeout: ReturnType<typeof setTimeout> | null = null;
+
+const drainQueue = () => {
+  processTimeout = null;
+  const batch: HTMLElement[] = [];
+  processQueue.forEach((article) => {
+    if (batch.length < 5) {
+      batch.push(article);
+    }
+  });
+  batch.forEach((article) => {
+    processQueue.delete(article);
+    processTweet(article);
+  });
+  if (processQueue.size > 0) {
+    processTimeout = setTimeout(drainQueue, 250);
+  }
+};
 
 const queueTweet = (article: HTMLElement) => {
-  if (!processQueue.includes(article)) {
-    processQueue.push(article);
+  if (article.dataset.truthblinkProcessed || processQueue.has(article)) return;
+  processQueue.add(article);
+  if (!processTimeout) {
+    processTimeout = setTimeout(drainQueue, 500);
   }
-
-  if (processTimeout) clearTimeout(processTimeout);
-
-  processTimeout = setTimeout(() => {
-    const batch = processQueue.splice(0, 5); // Process 5 at a time
-    batch.forEach(processTweet);
-  }, 500); // 500ms debounce
 };
 
 // Mutation Observer to detect new tweets
@@ -341,13 +353,12 @@ const observer = new MutationObserver((mutations) => {
   for (const mutation of mutations) {
     for (const node of mutation.addedNodes) {
       if (node instanceof HTMLElement) {
-        // Check if the node itself is an article
         if (node.tagName === "ARTICLE") {
           queueTweet(node);
+        } else if (node.childElementCount > 0) {
+          const articles = node.querySelectorAll("article:not([data-truthblink-processed])");
+          articles.forEach((article) => queueTweet(article as HTMLElement));
         }
-        // Check for articles within the added node
-        const articles = node.querySelectorAll("article");
-        articles.forEach((article) => queueTweet(article as HTMLElement));
       }
     }
   }

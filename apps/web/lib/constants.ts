@@ -10,11 +10,6 @@ export const USDC_MINT = new PublicKey(
   process.env.NEXT_PUBLIC_USDC_MINT || "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU"
 );
 
-// Admin Public Key (for UI display, not signing)
-export const ADMIN_PUBKEY = new PublicKey(
-  process.env.NEXT_PUBLIC_ADMIN_PUBKEY || "11111111111111111111111111111111"
-);
-
 // Base URL for the application
 export const BASE_URL = process.env.NEXT_PUBLIC_BASE_URL || "http://localhost:3000";
 

@@ -1,7 +1,248 @@
 import { GoogleGenerativeAI } from "@google/generative-ai";
-import { PolyMarket } from "./polymarket";
+import type { PolyMarket } from "./polymarket";
 
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY || "");
+
+const MODEL_NAMES = [
+  "gemini-2.0-flash-exp",
+  "gemini-1.5-flash-latest",
+  "gemini-1.5-flash-001",
+  "gemini-pro",
+];
+
+// Hoisted static keyword tables (zero per-call allocation)
+const CRYPTO_ENTRIES: ReadonlyArray<[string, readonly string[]]> = [
+  ["bitcoin", ["bitcoin", "btc", "$btc"]],
+  ["ethereum", ["ethereum", "eth", "$eth", "ether"]],
+  ["solana", ["solana", "sol", "$sol"]],
+  ["xrp", ["xrp", "$xrp", "ripple"]],
+  ["dogecoin", ["doge", "dogecoin", "$doge"]],
+];
+
+const PRICE_KEYWORDS = [
+  "pump", "dump", "moon", "crash", "bullish", "bearish",
+  "surge", "plunge", "rally", "ath", "all time high",
+  "price", "hit", "100k", "150k", "200k", "$", "target",
+  "2025", "prediction", "year", "end of", "eoy",
+];
+
+const TRUMP_KEYWORDS = ["trump", "donald", "maga", "47", "potus"];
+const POLITICAL_KEYWORDS = [
+  "election", "president", "vote", "democrat", "republican",
+  "nominee", "candidate", "2028", "2024", "congress", "senate",
+];
+const FED_KEYWORDS = [
+  "fed", "federal reserve", "interest rate", "rate cut",
+  "rate hike", "fomc", "powell", "recession", "inflation",
+];
+const AI_KEYWORDS = [
+  "ai", "artificial intelligence", "openai", "chatgpt",
+  "gpt", "claude", "gemini", "llm",
+];
+const CEO_KEYWORDS = ["ceo", "fired", "resign", "step down", "leadership"];
+
+const CONFERENCE_ENTRIES: ReadonlyArray<[string, readonly string[]]> = [
+  ["big 12", ["big 12", "big12", "byu", "tcu", "texas tech", "ttu", "oklahoma state", "kansas state", "iowa state", "cincinnati", "ucf", "houston"]],
+  ["sec", ["sec", "alabama", "georgia", "lsu", "tennessee", "texas", "oklahoma", "florida", "auburn", "ole miss"]],
+  ["big 10", ["big 10", "big10", "ohio state", "michigan", "penn state", "wisconsin", "iowa", "oregon", "usc"]],
+  ["acc", ["acc", "clemson", "florida state", "miami", "nc state", "duke", "louisville", "virginia tech"]],
+];
+
+const CFB_KEYWORDS = [
+  "championship", "title", "title game", "playoff", "cfp",
+  "ranked", "top 10", "top 12", "make the playoff",
+];
+const NFC_TEAMS = [
+  "eagles", "cowboys", "commanders", "49ers", "seahawks", "rams", "cardinals",
+  "packers", "bears", "lions", "vikings", "saints", "falcons", "panthers", "buccaneers",
+];
+const AFC_TEAMS = [
+  "chiefs", "bills", "dolphins", "jets", "patriots", "ravens", "bengals", "steelers",
+  "browns", "texans", "colts", "jaguars", "titans", "broncos", "raiders", "chargers",
+];
+const PL_TEAMS = [
+  "arsenal", "manchester city", "man city", "liverpool", "chelsea",
+  "tottenham", "spurs", "manchester united", "man united",
+];
+
+const RE_VS_SPLIT = /\s+vs\.?\s+/;
+const RE_TOKEN = /\$?[a-z0-9]+/g;
+const RE_BIG12 = /big12/g;
+const RE_BIG10 = /big10/g;
+const RE_SEC = /sec\b/g;
+const RE_ACC = /acc\b/g;
+
+interface SportsVsEntry {
+  order: number;
+  market: PolyMarket;
+  team2Words: string[];
+}
+
+interface MarketIndex {
+  cryptoPrice: Map<string, PolyMarket>;
+  cryptoAny: Map<string, PolyMarket>;
+  trumpDeport?: PolyMarket;
+  trumpCabinet?: PolyMarket;
+  trumpAny?: PolyMarket;
+  political?: PolyMarket;
+  fedRate?: PolyMarket;
+  fedAny?: PolyMarket;
+  ai?: PolyMarket;
+  ceo?: PolyMarket;
+  superBowl?: PolyMarket;
+  confChamp: Map<string, PolyMarket>;
+  cfpChamp?: PolyMarket;
+  nfcChamp?: PolyMarket;
+  afcChamp?: PolyMarket;
+  pl?: PolyMarket;
+  // Inverted index from team1 word (>4 chars) -> list of vs markets in catalog order
+  sportsByTeam1: Map<string, SportsVsEntry[]>;
+}
+
+const marketIndexCache = new WeakMap<PolyMarket[], MarketIndex>();
+
+function buildMarketIndex(markets: PolyMarket[]): MarketIndex {
+  const idx: MarketIndex = {
+    cryptoPrice: new Map(),
+    cryptoAny: new Map(),
+    confChamp: new Map(),
+    sportsByTeam1: new Map(),
+  };
+
+  for (let i = 0; i < markets.length; i++) {
+    const m = markets[i];
+    const q = m.question.toLowerCase();
+
+    for (let c = 0; c < CRYPTO_ENTRIES.length; c++) {
+      const name = CRYPTO_ENTRIES[c][0];
+      if (q.includes(name)) {
+        if (!idx.cryptoAny.has(name)) idx.cryptoAny.set(name, m);
+        if (!idx.cryptoPrice.has(name) && (q.includes("price") || q.includes("hit"))) {
+          idx.cryptoPrice.set(name, m);
+        }
+      }
+    }
+
+    if (q.includes("trump")) {
+      if (!idx.trumpAny) idx.trumpAny = m;
+      if (!idx.trumpDeport && q.includes("deport")) idx.trumpDeport = m;
+      if (!idx.trumpCabinet && (q.includes("cabinet") || q.includes("secretary"))) {
+        idx.trumpCabinet = m;
+      }
+    }
+
+    if (
+      !idx.political &&
+      (q.includes("election") ||
+        q.includes("president") ||
+        q.includes("nominee") ||
+        q.includes("congress") ||
+        q.includes("senate"))
+    ) {
+      idx.political = m;
+    }
+
+    const hasFed = q.includes("fed");
+    if (
+      !idx.fedRate &&
+      ((hasFed && q.includes("rate")) || q.includes("rate cut") || q.includes("rate hike"))
+    ) {
+      idx.fedRate = m;
+    }
+    if (!idx.fedAny && (hasFed || q.includes("recession") || q.includes("inflation"))) {
+      idx.fedAny = m;
+    }
+
+    if (
+      !idx.ai &&
+      (q.includes("ai") || q.includes("artificial intelligence") || q.includes("openai"))
+    ) {
+      idx.ai = m;
+    }
+
+    if (!idx.ceo && q.includes("ceo")) idx.ceo = m;
+    if (!idx.superBowl && q.includes("super bowl")) idx.superBowl = m;
+
+    if (q.includes("championship") || q.includes("winner")) {
+      for (let c = 0; c < CONFERENCE_ENTRIES.length; c++) {
+        const conf = CONFERENCE_ENTRIES[c][0];
+        if (!idx.confChamp.has(conf) && q.includes(conf)) {
+          idx.confChamp.set(conf, m);
+        }
+      }
+    }
+
+    if (!idx.cfpChamp && q.includes("college football champion")) idx.cfpChamp = m;
+    if (!idx.nfcChamp && q.includes("nfc champion")) idx.nfcChamp = m;
+    if (!idx.afcChamp && q.includes("afc champion")) idx.afcChamp = m;
+    if (!idx.pl && q.includes("premier league")) idx.pl = m;
+
+    if (q.includes(" vs ") || q.includes(" vs. ")) {
+      const parts = q.split(RE_VS_SPLIT);
+      if (parts.length === 2) {
+        const t1 = extractLongWords(parts[0]);
+        const t2 = extractLongWords(parts[1]);
+        if (t1.length > 0 && t2.length > 0) {
+          const entry: SportsVsEntry = { order: i, market: m, team2Words: t2 };
+          for (let w = 0; w < t1.length; w++) {
+            const word = t1[w];
+            let list = idx.sportsByTeam1.get(word);
+            if (!list) {
+              list = [];
+              idx.sportsByTeam1.set(word, list);
+            }
+            list.push(entry);
+          }
+        }
+      }
+    }
+  }
+
+  return idx;
+}
+
+function extractLongWords(segment: string): string[] {
+  const words: string[] = [];
+  const matches = segment.match(RE_TOKEN);
+  if (!matches) return words;
+  for (let i = 0; i < matches.length; i++) {
+    const w = matches[i];
+    if (w.length > 4) words.push(w);
+  }
+  return words;
+}
+
+function getMarketIndex(markets: PolyMarket[]): MarketIndex {
+  let idx = marketIndexCache.get(markets);
+  if (!idx) {
+    idx = buildMarketIndex(markets);
+    marketIndexCache.set(markets, idx);
+  }
+  return idx;
+}
+
+function tokenizeLower(lowerText: string): Set<string> {
+  const tokens = new Set<string>();
+  const matches = lowerText.match(RE_TOKEN);
+  if (matches) {
+    for (let i = 0; i < matches.length; i++) {
+      const tok = matches[i];
+      tokens.add(tok);
+      // Also store bare form without leading '$' so '$btc' matches both '$btc' and 'btc'
+      if (tok.charCodeAt(0) === 36 && tok.length > 1) {
+        tokens.add(tok.slice(1));
+      }
+    }
+  }
+  return tokens;
+}
+
+function includesAny(text: string, keywords: readonly string[]): boolean {
+  for (let i = 0; i < keywords.length; i++) {
+    if (text.includes(keywords[i])) return true;
+  }
+  return false;
+}
 
 export async function findMatchingMarket(
   tweetText: string,
@@ -9,9 +250,7 @@ export async function findMatchingMarket(
 ): Promise<PolyMarket | null> {
   if (!markets.length) return null;
 
-  // Check if API key is configured
   if (!process.env.GEMINI_API_KEY) {
-    console.warn("GEMINI_API_KEY not configured, using keyword matching fallback");
     return fallbackMatch(tweetText, markets);
   }
 
@@ -38,342 +277,177 @@ ${marketsList}
 Your response (just the market ID or "null"):`;
 
   try {
-    // Try different model names as Google updates them frequently
-    const modelNames = [
-      "gemini-2.0-flash-exp",
-      "gemini-1.5-flash-latest", 
-      "gemini-1.5-flash-001",
-      "gemini-pro"
-    ];
-    
     let result;
     let lastError;
-    
-    for (const modelName of modelNames) {
+
+    for (const modelName of MODEL_NAMES) {
       try {
         const model = genAI.getGenerativeModel({ model: modelName });
         result = await model.generateContent(prompt);
-        console.log(`Successfully used Gemini model: ${modelName}`);
         break;
-      } catch (e: any) {
+      } catch (e: unknown) {
         lastError = e;
-        console.log(`Model ${modelName} failed, trying next...`);
-        continue;
       }
     }
-    
+
     if (!result) {
       throw lastError || new Error("All Gemini models failed");
     }
-    
-    const response = result.response;
-    const text = response.text().trim();
 
+    const text = result.response.text().trim();
     if (!text || text.toLowerCase() === "null") return null;
 
-    // Clean up response and find matching market
     const matchedId = text.replace(/['"]/g, "").trim();
-    const market = markets.find((m) => m.id === matchedId);
-
-    if (market) {
-      console.log(`AI matched tweet to market: ${market.question}`);
-    }
-
-    return market || null;
+    return markets.find((m) => m.id === matchedId) || null;
   } catch (error) {
     console.error("Gemini API Error:", error);
-    // Fallback to keyword matching
     return fallbackMatch(tweetText, markets);
   }
 }
 
-// Crypto asset mappings for smart matching
-const CRYPTO_ALIASES: Record<string, string[]> = {
-  'bitcoin': ['bitcoin', 'btc', '$btc'],
-  'ethereum': ['ethereum', 'eth', '$eth', 'ether'],
-  'solana': ['solana', 'sol', '$sol'],
-  'xrp': ['xrp', '$xrp', 'ripple'],
-  'dogecoin': ['doge', 'dogecoin', '$doge'],
-};
-
-// Price-related keywords that suggest interest in price markets
-const PRICE_KEYWORDS = [
-  'pump', 'dump', 'moon', 'crash', 'bullish', 'bearish',
-  'surge', 'plunge', 'rally', 'ath', 'all time high',
-  'price', 'hit', '100k', '150k', '200k', '$', 'target',
-  '2025', 'prediction', 'year', 'end of', 'eoy'
-];
-
-// STRICT keyword-based fallback - only match when HIGHLY confident
-function fallbackMatch(
+// Strict keyword-based fallback - only match when highly confident
+export function fallbackMatch(
   tweetText: string,
   markets: PolyMarket[]
 ): PolyMarket | null {
+  if (!markets.length || !tweetText) return null;
+
   const lowerText = tweetText.toLowerCase();
+  const tokens = tokenizeLower(lowerText);
+  const idx = getMarketIndex(markets);
 
-  // === CRYPTO MATCHING ===
-  // Match if tweet mentions crypto AND has price/prediction context
-  const hasPriceKeyword = PRICE_KEYWORDS.some(kw => lowerText.includes(kw));
-  
-  for (const [cryptoName, aliases] of Object.entries(CRYPTO_ALIASES)) {
-    const tweetHasCrypto = aliases.some(alias => {
-      // Must be a word boundary match, not partial
-      const regex = new RegExp(`\\b${alias.replace('$', '\\$')}\\b`, 'i');
-      return regex.test(lowerText);
-    });
-    
-    if (tweetHasCrypto && hasPriceKeyword) {
-      // First try to match "What price will X hit" markets
-      const priceMarket = markets.find(m => {
-        const q = m.question.toLowerCase();
-        return q.includes(cryptoName) && (q.includes('price') || q.includes('hit'));
-      });
-      if (priceMarket) {
-        console.log(`Crypto price match: ${priceMarket.question}`);
-        return priceMarket;
-      }
-      
-      // Fallback to any crypto-related market
-      const cryptoMarket = markets.find(m => {
-        const q = m.question.toLowerCase();
-        return q.includes(cryptoName);
-      });
-      if (cryptoMarket) {
-        console.log(`Crypto match: ${cryptoMarket.question}`);
-        return cryptoMarket;
-      }
-    }
-  }
-
-  // === TRUMP MATCHING ===
-  // Match tweets about Trump to Trump-related markets
-  const trumpKeywords = ['trump', 'donald', 'maga', '47', 'potus'];
-  const hasTrumpContext = trumpKeywords.some(kw => lowerText.includes(kw));
-  
-  if (hasTrumpContext) {
-    // Look for specific Trump topics
-    if (lowerText.includes('deport') || lowerText.includes('immigration') || lowerText.includes('border')) {
-      const deportMarket = markets.find(m => m.question.toLowerCase().includes('trump') && m.question.toLowerCase().includes('deport'));
-      if (deportMarket) {
-        console.log(`Trump deportation match: ${deportMarket.question}`);
-        return deportMarket;
-      }
-    }
-    if (lowerText.includes('cabinet') || lowerText.includes('secretary') || lowerText.includes('appointment')) {
-      const cabinetMarket = markets.find(m => m.question.toLowerCase().includes('trump') && (m.question.toLowerCase().includes('cabinet') || m.question.toLowerCase().includes('secretary')));
-      if (cabinetMarket) {
-        console.log(`Trump cabinet match: ${cabinetMarket.question}`);
-        return cabinetMarket;
-      }
-    }
-    // General Trump market
-    const trumpMarket = markets.find(m => m.question.toLowerCase().includes('trump'));
-    if (trumpMarket) {
-      console.log(`Trump match: ${trumpMarket.question}`);
-      return trumpMarket;
-    }
-  }
-
-  // === POLITICAL MATCHING ===
-  const politicalKeywords = ['election', 'president', 'vote', 'democrat', 'republican', 'nominee', 'candidate', '2028', '2024', 'congress', 'senate'];
-  const hasPoliticalContext = politicalKeywords.filter(kw => lowerText.includes(kw)).length >= 1;
-  
-  if (hasPoliticalContext) {
-    const politicalMarket = markets.find(m => {
-      const q = m.question.toLowerCase();
-      return (q.includes('election') || q.includes('president') || q.includes('nominee') || q.includes('congress') || q.includes('senate'));
-    });
-    if (politicalMarket) {
-      console.log(`Political match: ${politicalMarket.question}`);
-      return politicalMarket;
-    }
-  }
-
-  // === FED/ECONOMY MATCHING ===
-  const fedKeywords = ['fed', 'federal reserve', 'interest rate', 'rate cut', 'rate hike', 'fomc', 'powell', 'recession', 'inflation'];
-  const hasFedContext = fedKeywords.some(kw => lowerText.includes(kw));
-  
-  if (hasFedContext) {
-    // Specific rate cut/hike matching
-    if (lowerText.includes('cut') || lowerText.includes('hike')) {
-      const rateMarket = markets.find(m => {
-        const q = m.question.toLowerCase();
-        return (q.includes('fed') && q.includes('rate')) || q.includes('rate cut') || q.includes('rate hike');
-      });
-      if (rateMarket) {
-        console.log(`Fed rate match: ${rateMarket.question}`);
-        return rateMarket;
-      }
-    }
-    // General fed/economy market
-    const fedMarket = markets.find(m => {
-      const q = m.question.toLowerCase();
-      return q.includes('fed') || q.includes('recession') || q.includes('inflation');
-    });
-    if (fedMarket) {
-      console.log(`Fed/Economy match: ${fedMarket.question}`);
-      return fedMarket;
-    }
-  }
-  
-  // === AI/TECH MATCHING ===
-  const aiKeywords = ['ai', 'artificial intelligence', 'openai', 'chatgpt', 'gpt', 'claude', 'gemini', 'llm'];
-  const hasAIContext = aiKeywords.some(kw => lowerText.includes(kw));
-  
-  if (hasAIContext) {
-    const aiMarket = markets.find(m => {
-      const q = m.question.toLowerCase();
-      return q.includes('ai') || q.includes('artificial intelligence') || q.includes('openai');
-    });
-    if (aiMarket) {
-      console.log(`AI/Tech match: ${aiMarket.question}`);
-      return aiMarket;
-    }
-  }
-  
-  // === CEO/COMPANY MATCHING ===
-  const ceoKeywords = ['ceo', 'fired', 'resign', 'step down', 'leadership'];
-  const hasCEOContext = ceoKeywords.some(kw => lowerText.includes(kw));
-  
-  if (hasCEOContext) {
-    const ceoMarket = markets.find(m => m.question.toLowerCase().includes('ceo'));
-    if (ceoMarket) {
-      console.log(`CEO match: ${ceoMarket.question}`);
-      return ceoMarket;
-    }
-  }
-
-  // === SPORTS MATCHING (VERY strict) ===
-  // Only match if tweet EXPLICITLY mentions BOTH teams in a vs market
-  for (const market of markets) {
-    const marketQuestion = market.question.toLowerCase();
-    
-    // Only check "vs" markets
-    if (!marketQuestion.includes(' vs ') && !marketQuestion.includes(' vs. ')) {
-      continue;
-    }
-    
-    const parts = marketQuestion.split(/\s+vs\.?\s+/);
-    if (parts.length !== 2) continue;
-    
-    // Extract team names (words longer than 3 chars)
-    const team1Words = parts[0].split(/\s+/).filter(w => w.length > 4);
-    const team2Words = parts[1].split(/\s+/).filter(w => w.length > 4);
-    
-    // Helper to escape regex special characters
-    const escapeRegex = (str: string) => str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    
-    // BOTH teams must be mentioned in the tweet
-    const team1Match = team1Words.some(w => {
-      try {
-        const regex = new RegExp(`\\b${escapeRegex(w)}\\b`, 'i');
-        return regex.test(lowerText);
-      } catch { return false; }
-    });
-    const team2Match = team2Words.some(w => {
-      try {
-        const regex = new RegExp(`\\b${escapeRegex(w)}\\b`, 'i');
-        return regex.test(lowerText);
-      } catch { return false; }
-    });
-    
-    if (team1Match && team2Match) {
-      console.log(`Sports match (both teams): ${market.question}`);
-      return market;
-    }
-  }
-
-  // === SUPER BOWL / MAJOR EVENTS (strict) ===
-  if (lowerText.includes('super bowl') || lowerText.includes('superbowl')) {
-    const sbMarket = markets.find(m => m.question.toLowerCase().includes('super bowl'));
-    if (sbMarket) {
-      console.log(`Super Bowl match: ${sbMarket.question}`);
-      return sbMarket;
-    }
-  }
-
-  // === COLLEGE FOOTBALL CONFERENCES ===
-  // Normalize text: "big12" -> "big 12", etc.
-  const normalizedText = lowerText
-    .replace(/big12/g, 'big 12')
-    .replace(/big10/g, 'big 10')
-    .replace(/sec\b/g, 'sec ')
-    .replace(/acc\b/g, 'acc ');
-  
-  // Conference mappings
-  const conferenceKeywords: Record<string, string[]> = {
-    'big 12': ['big 12', 'big12', 'byu', 'tcu', 'texas tech', 'ttu', 'oklahoma state', 'kansas state', 'iowa state', 'cincinnati', 'ucf', 'houston'],
-    'sec': ['sec', 'alabama', 'georgia', 'lsu', 'tennessee', 'texas', 'oklahoma', 'florida', 'auburn', 'ole miss'],
-    'big 10': ['big 10', 'big10', 'ohio state', 'michigan', 'penn state', 'wisconsin', 'iowa', 'oregon', 'usc'],
-    'acc': ['acc', 'clemson', 'florida state', 'miami', 'nc state', 'duke', 'louisville', 'virginia tech'],
-  };
-  
-  // Check if tweet is about college football championship
-  const cfbKeywords = ['championship', 'title', 'title game', 'playoff', 'cfp', 'ranked', 'top 10', 'top 12', 'make the playoff'];
-  const hasCFBContext = cfbKeywords.some(kw => normalizedText.includes(kw));
-  
-  if (hasCFBContext) {
-    for (const [conference, teams] of Object.entries(conferenceKeywords)) {
-      const mentionsConference = teams.some(team => normalizedText.includes(team));
-      if (mentionsConference) {
-        // Find the conference championship market
-        const confMarket = markets.find(m => {
-          const q = m.question.toLowerCase();
-          return q.includes(conference) && (q.includes('championship') || q.includes('winner'));
-        });
-        if (confMarket) {
-          console.log(`College Football Conference match: ${confMarket.question}`);
-          return confMarket;
+  // 1. Crypto matching (requires both crypto token AND price/prediction context)
+  if (includesAny(lowerText, PRICE_KEYWORDS)) {
+    for (let i = 0; i < CRYPTO_ENTRIES.length; i++) {
+      const [cryptoName, aliases] = CRYPTO_ENTRIES[i];
+      let hasCrypto = false;
+      for (let a = 0; a < aliases.length; a++) {
+        if (tokens.has(aliases[a])) {
+          hasCrypto = true;
+          break;
         }
-        // Or match to College Football Champion if discussing playoffs
-        if (normalizedText.includes('playoff') || normalizedText.includes('cfp')) {
-          const cfpMarket = markets.find(m => m.question.toLowerCase().includes('college football champion'));
-          if (cfpMarket) {
-            console.log(`College Football Playoff match: ${cfpMarket.question}`);
-            return cfpMarket;
+      }
+      if (hasCrypto) {
+        const match = idx.cryptoPrice.get(cryptoName) || idx.cryptoAny.get(cryptoName);
+        if (match) return match;
+      }
+    }
+  }
+
+  // 2. Trump matching
+  if (includesAny(lowerText, TRUMP_KEYWORDS)) {
+    if (
+      (lowerText.includes("deport") ||
+        lowerText.includes("immigration") ||
+        lowerText.includes("border")) &&
+      idx.trumpDeport
+    ) {
+      return idx.trumpDeport;
+    }
+    if (
+      (lowerText.includes("cabinet") ||
+        lowerText.includes("secretary") ||
+        lowerText.includes("appointment")) &&
+      idx.trumpCabinet
+    ) {
+      return idx.trumpCabinet;
+    }
+    if (idx.trumpAny) return idx.trumpAny;
+  }
+
+  // 3. Political matching
+  if (idx.political && includesAny(lowerText, POLITICAL_KEYWORDS)) {
+    return idx.political;
+  }
+
+  // 4. Fed / Economy matching
+  if (includesAny(lowerText, FED_KEYWORDS)) {
+    if ((lowerText.includes("cut") || lowerText.includes("hike")) && idx.fedRate) {
+      return idx.fedRate;
+    }
+    if (idx.fedAny) return idx.fedAny;
+  }
+
+  // 5. AI / Tech matching
+  if (idx.ai && includesAny(lowerText, AI_KEYWORDS)) {
+    return idx.ai;
+  }
+
+  // 6. CEO / Company matching
+  if (idx.ceo && includesAny(lowerText, CEO_KEYWORDS)) {
+    return idx.ceo;
+  }
+
+  // 7. Sports "vs" matching (strict: BOTH teams must be mentioned; preserve first-in-catalog order)
+  if (idx.sportsByTeam1.size > 0) {
+    let bestOrder = Infinity;
+    let bestMarket: PolyMarket | null = null;
+    tokens.forEach((tok) => {
+      if (tok.length <= 4) return;
+      const candidates = idx.sportsByTeam1.get(tok);
+      if (!candidates) return;
+      for (let i = 0; i < candidates.length; i++) {
+        const entry = candidates[i];
+        if (entry.order >= bestOrder) break; // candidates are in ascending catalog order
+        for (let w = 0; w < entry.team2Words.length; w++) {
+          if (tokens.has(entry.team2Words[w])) {
+            bestOrder = entry.order;
+            bestMarket = entry.market;
+            break;
           }
         }
       }
-    }
+    });
+    if (bestMarket) return bestMarket;
   }
 
-  // === NFL CONFERENCES ===
-  const nfcTeams = ['eagles', 'cowboys', 'commanders', '49ers', 'seahawks', 'rams', 'cardinals', 'packers', 'bears', 'lions', 'vikings', 'saints', 'falcons', 'panthers', 'buccaneers'];
-  const afcTeams = ['chiefs', 'bills', 'dolphins', 'jets', 'patriots', 'ravens', 'bengals', 'steelers', 'browns', 'texans', 'colts', 'jaguars', 'titans', 'broncos', 'raiders', 'chargers'];
-  
-  if (lowerText.includes('nfc') || nfcTeams.some(t => lowerText.includes(t))) {
-    if (lowerText.includes('champion') || lowerText.includes('super bowl') || lowerText.includes('playoff')) {
-      const nfcMarket = markets.find(m => m.question.toLowerCase().includes('nfc champion'));
-      if (nfcMarket) {
-        console.log(`NFC Championship match: ${nfcMarket.question}`);
-        return nfcMarket;
+  // 8. Super Bowl
+  if (idx.superBowl && (lowerText.includes("super bowl") || lowerText.includes("superbowl"))) {
+    return idx.superBowl;
+  }
+
+  // 9. College Football Conferences
+  const normalizedText = lowerText
+    .replace(RE_BIG12, "big 12")
+    .replace(RE_BIG10, "big 10")
+    .replace(RE_SEC, "sec ")
+    .replace(RE_ACC, "acc ");
+
+  if (includesAny(normalizedText, CFB_KEYWORDS)) {
+    const hasPlayoff = normalizedText.includes("playoff") || normalizedText.includes("cfp");
+    for (let i = 0; i < CONFERENCE_ENTRIES.length; i++) {
+      const [conf, teams] = CONFERENCE_ENTRIES[i];
+      if (includesAny(normalizedText, teams)) {
+        const confMarket = idx.confChamp.get(conf);
+        if (confMarket) return confMarket;
+        if (hasPlayoff && idx.cfpChamp) return idx.cfpChamp;
       }
     }
   }
-  
-  if (lowerText.includes('afc') || afcTeams.some(t => lowerText.includes(t))) {
-    if (lowerText.includes('champion') || lowerText.includes('super bowl') || lowerText.includes('playoff')) {
-      const afcMarket = markets.find(m => m.question.toLowerCase().includes('afc champion'));
-      if (afcMarket) {
-        console.log(`AFC Championship match: ${afcMarket.question}`);
-        return afcMarket;
-      }
+
+  // 10. NFL Conferences
+  const hasNflContext =
+    lowerText.includes("champion") ||
+    lowerText.includes("super bowl") ||
+    lowerText.includes("playoff");
+
+  if (hasNflContext) {
+    if (idx.nfcChamp && (lowerText.includes("nfc") || includesAny(lowerText, NFC_TEAMS))) {
+      return idx.nfcChamp;
+    }
+    if (idx.afcChamp && (lowerText.includes("afc") || includesAny(lowerText, AFC_TEAMS))) {
+      return idx.afcChamp;
     }
   }
 
-  // === PREMIER LEAGUE / CHAMPIONS LEAGUE ===
-  const plTeams = ['arsenal', 'manchester city', 'man city', 'liverpool', 'chelsea', 'tottenham', 'spurs', 'manchester united', 'man united'];
-  if (plTeams.some(t => lowerText.includes(t)) && (lowerText.includes('title') || lowerText.includes('champion') || lowerText.includes('league'))) {
-    const plMarket = markets.find(m => m.question.toLowerCase().includes('premier league'));
-    if (plMarket) {
-      console.log(`Premier League match: ${plMarket.question}`);
-      return plMarket;
-    }
+  // 11. Premier League
+  if (
+    idx.pl &&
+    (lowerText.includes("title") || lowerText.includes("champion") || lowerText.includes("league")) &&
+    includesAny(lowerText, PL_TEAMS)
+  ) {
+    return idx.pl;
   }
 
-  // === NO MATCH - be conservative ===
-  // Don't match random tweets to random markets
-  console.log(`No confident match found for: "${lowerText.substring(0, 50)}..."`);
   return null;
 }
-

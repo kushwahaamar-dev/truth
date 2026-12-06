@@ -37,6 +37,9 @@ yarn-error.log*
 
 # Testing
 coverage/
+.pytest_cache/
+.hypothesis/
+__pycache__/
 
 # Misc
 *.pem

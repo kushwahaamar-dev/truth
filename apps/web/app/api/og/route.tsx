@@ -5,7 +5,6 @@ export const runtime = "edge";
 
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
-  const marketId = searchParams.get("marketId") || "unknown";
   const title = searchParams.get("title") || "Bet on the Truth";
   const yesOdds = searchParams.get("yes") || "50%";
   const noOdds = searchParams.get("no") || "50%";

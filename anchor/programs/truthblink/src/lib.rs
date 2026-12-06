@@ -19,6 +19,10 @@ pub mod truthblink {
         ctx: Context<InitializeMarket>,
         external_id: String,
     ) -> Result<()> {
+        require!(
+            !external_id.is_empty() && external_id.len() <= 32,
+            ErrorCode::InvalidMarketId
+        );
         let market = &mut ctx.accounts.market;
         market.authority = ctx.accounts.authority.key();
         market.external_id = external_id;
@@ -38,8 +42,9 @@ pub mod truthblink {
         let market = &mut ctx.accounts.market;
         let user_bet = &mut ctx.accounts.user_bet;
 
-        // Check if market is active
+        // Check if market is active and amount is strictly positive
         require!(!market.resolved, ErrorCode::MarketResolved);
+        require!(amount > 0, ErrorCode::InvalidBetAmount);
 
         // Transfer USDC from User to Vault
         let cpi_accounts = Transfer {
@@ -53,11 +58,11 @@ pub mod truthblink {
 
         // Update State
         if side_yes {
-            market.total_yes = market.total_yes.checked_add(amount).unwrap();
-            user_bet.amount_yes = user_bet.amount_yes.checked_add(amount).unwrap();
+            market.total_yes = market.total_yes.checked_add(amount).ok_or(ErrorCode::MathOverflow)?;
+            user_bet.amount_yes = user_bet.amount_yes.checked_add(amount).ok_or(ErrorCode::MathOverflow)?;
         } else {
-            market.total_no = market.total_no.checked_add(amount).unwrap();
-            user_bet.amount_no = user_bet.amount_no.checked_add(amount).unwrap();
+            market.total_no = market.total_no.checked_add(amount).ok_or(ErrorCode::MathOverflow)?;
+            user_bet.amount_no = user_bet.amount_no.checked_add(amount).ok_or(ErrorCode::MathOverflow)?;
         }
 
         if user_bet.owner == Pubkey::default() {
@@ -88,8 +93,8 @@ pub mod truthblink {
         require!(market.resolved, ErrorCode::MarketNotResolved);
         require!(!user_bet.claimed, ErrorCode::AlreadyClaimed);
 
-        let outcome_yes = market.outcome.unwrap();
-        let total_pool = market.total_yes.checked_add(market.total_no).unwrap();
+        let outcome_yes = market.outcome.ok_or(ErrorCode::MarketNotResolved)?;
+        let total_pool = market.total_yes.checked_add(market.total_no).ok_or(ErrorCode::MathOverflow)?;
         
         let payout: u64;
 
@@ -97,11 +102,9 @@ pub mod truthblink {
             // Winner is YES
             if user_bet.amount_yes > 0 {
                 // Formula: (UserYes / TotalYes) * TotalPool
-                // We do multiplication first to avoid precision loss
-                // Warning: In production, use fixed-point math libraries for better precision
                 payout = (user_bet.amount_yes as u128)
-                    .checked_mul(total_pool as u128).unwrap()
-                    .checked_div(market.total_yes as u128).unwrap() as u64;
+                    .checked_mul(total_pool as u128).ok_or(ErrorCode::MathOverflow)?
+                    .checked_div(market.total_yes as u128).ok_or(ErrorCode::MathOverflow)? as u64;
             } else {
                 return Err(ErrorCode::YouLost.into());
             }
@@ -109,8 +112,8 @@ pub mod truthblink {
              // Winner is NO
              if user_bet.amount_no > 0 {
                 payout = (user_bet.amount_no as u128)
-                    .checked_mul(total_pool as u128).unwrap()
-                    .checked_div(market.total_no as u128).unwrap() as u64;
+                    .checked_mul(total_pool as u128).ok_or(ErrorCode::MathOverflow)?
+                    .checked_div(market.total_no as u128).ok_or(ErrorCode::MathOverflow)? as u64;
              } else {
                 return Err(ErrorCode::YouLost.into());
              }

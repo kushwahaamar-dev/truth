@@ -10,64 +10,107 @@ export interface MarketOdds {
   lastUpdated: Date;
 }
 
-// Polymarket CLOB API endpoints
+export interface OutcomeOdds {
+  name: string;
+  price: number;
+  percentage: string;
+}
+
+export interface EventDetails {
+  id: string;
+  slug: string;
+  title: string;
+  image?: string;
+  volume24h: number;
+  endDate: string;
+  outcomes: OutcomeOdds[];
+}
+
 const POLYMARKET_CLOB_API = "https://clob.polymarket.com";
 const POLYMARKET_GAMMA_API = "https://gamma-api.polymarket.com";
 
-/**
- * Fetch real-time odds from Polymarket
- */
+// Precompiled outcome-name extraction patterns
+const RE_WILL_WIN = /Will (.+?) win/i;
+const RE_LEADING_THE = /^the\s+/i;
+const RE_REACH_PRICE = /reach \$?([\d,]+)/i;
+const RE_DIP_PRICE = /dip to \$?([\d,]+)/i;
+const RE_DEPORT = /deport ([\d,]+-[\d,]+|less than [\d,]+|[\d,]+ or more)/i;
+const RE_MORE_OR_LESS = /(more|less) than ([\d,]+)/i;
+const RE_CEO = /(.+?) out as (.+?) CEO/i;
+
+export function clampPrice(price: number): number {
+  if (!Number.isFinite(price)) return 0.5;
+  if (price < 0) return 0;
+  if (price > 1) return 1;
+  return price;
+}
+
+export function parseOutcomePrices(raw: unknown): { yesPrice: number; noPrice: number } {
+  let prices: unknown[] | null = null;
+  if (typeof raw === "string") {
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) prices = parsed;
+    } catch {
+      return { yesPrice: 0.5, noPrice: 0.5 };
+    }
+  } else if (Array.isArray(raw)) {
+    prices = raw;
+  }
+
+  if (!prices || prices.length === 0) {
+    return { yesPrice: 0.5, noPrice: 0.5 };
+  }
+
+  const p0 = Number(prices[0]);
+  const yesPrice = Number.isFinite(p0) ? clampPrice(p0) : 0.5;
+
+  const p1 = prices.length > 1 ? Number(prices[1]) : NaN;
+  const noPrice = Number.isFinite(p1) ? clampPrice(p1) : clampPrice(1 - yesPrice);
+
+  return { yesPrice, noPrice };
+}
+
+function parseSafeVolume(...candidates: unknown[]): number {
+  for (const val of candidates) {
+    if (val === undefined || val === null || val === "") continue;
+    const n = Number(val);
+    if (Number.isFinite(n) && n >= 0) return n;
+  }
+  return 0;
+}
+
 export async function fetchMarketOdds(marketId: string): Promise<MarketOdds | null> {
-  // Check cache first
   const cached = await getCachedMarketOdds(marketId);
   if (cached) {
     return {
       marketId: cached.market_id,
       question: cached.question,
-      yesPrice: cached.yes_price,
-      noPrice: cached.no_price,
-      volume24h: cached.volume_24h,
+      yesPrice: clampPrice(cached.yes_price),
+      noPrice: clampPrice(cached.no_price),
+      volume24h: parseSafeVolume(cached.volume_24h),
       endDate: cached.end_date,
       lastUpdated: new Date(cached.updated_at),
     };
   }
 
   try {
-    // Try GAMMA API first (for event-level data)
     const gammaRes = await fetch(
-      `${POLYMARKET_GAMMA_API}/events/${marketId}`,
+      `${POLYMARKET_GAMMA_API}/events/${encodeURIComponent(marketId)}`,
       { next: { revalidate: 60 } }
     );
 
     if (gammaRes.ok) {
       const event = await gammaRes.json();
-      
-      // Extract market data from first market in event
       const market = event.markets?.[0];
       if (market) {
-        // Parse outcomePrices - it's a JSON string array
-        let yesPrice = 0.5;
-        let noPrice = 0.5;
-        try {
-          if (market.outcomePrices) {
-            const prices = typeof market.outcomePrices === 'string' 
-              ? JSON.parse(market.outcomePrices)
-              : market.outcomePrices;
-            yesPrice = parseFloat(prices[0] || "0.5");
-            noPrice = parseFloat(prices[1] || prices[0] || "0.5");
-          }
-        } catch (e) {
-          console.warn("Failed to parse outcomePrices:", e);
-        }
-
-        // Get volume from various possible fields
-        const volume24h = parseFloat(
-          event.volume24hr || 
-          event.volume24h || 
-          event.volume || 
-          market.volumeNum || 
-          market.volume || 
-          "0"
+        const { yesPrice, noPrice } = parseOutcomePrices(market.outcomePrices);
+        const volume24h = parseSafeVolume(
+          event.volume24hr,
+          event.volume24h,
+          event.volume,
+          market.volumeNum,
+          market.volume
         );
 
         const odds: MarketOdds = {
@@ -80,46 +123,29 @@ export async function fetchMarketOdds(marketId: string): Promise<MarketOdds | nu
           lastUpdated: new Date(),
         };
 
-        // Cache the result
-        await setCachedMarketOdds(marketId, {
-          question: odds.question,
-          yesPrice: odds.yesPrice,
-          noPrice: odds.noPrice,
-          volume24h: odds.volume24h,
-          endDate: odds.endDate,
-        });
-
+        await setCachedMarketOdds(marketId, odds);
         return odds;
       }
     }
 
-    // Fallback to CLOB API for token-level data
     const clobRes = await fetch(
-      `${POLYMARKET_CLOB_API}/markets/${marketId}`,
+      `${POLYMARKET_CLOB_API}/markets/${encodeURIComponent(marketId)}`,
       { next: { revalidate: 60 } }
     );
 
     if (clobRes.ok) {
       const data = await clobRes.json();
-      
       const odds: MarketOdds = {
         marketId,
         question: data.question || "",
-        yesPrice: data.tokens?.[0]?.price || 0.5,
-        noPrice: data.tokens?.[1]?.price || 0.5,
-        volume24h: data.volume_24h || 0,
+        yesPrice: clampPrice(Number(data.tokens?.[0]?.price ?? 0.5)),
+        noPrice: clampPrice(Number(data.tokens?.[1]?.price ?? 0.5)),
+        volume24h: parseSafeVolume(data.volume_24h),
         endDate: data.end_date_iso || "",
         lastUpdated: new Date(),
       };
 
-      await setCachedMarketOdds(marketId, {
-        question: odds.question,
-        yesPrice: odds.yesPrice,
-        noPrice: odds.noPrice,
-        volume24h: odds.volume24h,
-        endDate: odds.endDate,
-      });
-
+      await setCachedMarketOdds(marketId, odds);
       return odds;
     }
 
@@ -130,197 +156,156 @@ export async function fetchMarketOdds(marketId: string): Promise<MarketOdds | nu
   }
 }
 
-/**
- * Format odds as percentage string
- */
 export function formatOdds(price: number): string {
-  return `${Math.round(price * 100)}%`;
+  const safe = clampPrice(price);
+  return `${Math.round(safe * 100)}%`;
 }
 
-/**
- * Format volume with abbreviation
- */
 export function formatVolume(volume: number): string {
-  if (volume >= 1_000_000) {
-    return `$${(volume / 1_000_000).toFixed(1)}M`;
-  } else if (volume >= 1_000) {
-    return `$${(volume / 1_000).toFixed(1)}K`;
-  }
-  return `$${volume.toFixed(0)}`;
+  const safe = Number.isFinite(volume) && volume > 0 ? volume : 0;
+  if (safe >= 1_000_000) return `$${(safe / 1_000_000).toFixed(1)}M`;
+  if (safe >= 1_000) return `$${(safe / 1_000).toFixed(1)}K`;
+  return `$${safe.toFixed(0)}`;
 }
 
-/**
- * Calculate implied probability from market odds
- */
-export function getImpliedProbability(yesPrice: number, noPrice: number): {
-  yes: number;
-  no: number;
-  spread: number;
-} {
-  const total = yesPrice + noPrice;
+export function getImpliedProbability(
+  yesPrice: number,
+  noPrice: number
+): { yes: number; no: number; spread: number } {
+  const y = clampPrice(yesPrice);
+  const n = clampPrice(noPrice);
+  const total = y + n;
+  if (total <= 0) {
+    return { yes: 0.5, no: 0.5, spread: 1 };
+  }
   return {
-    yes: yesPrice / total,
-    no: noPrice / total,
-    spread: Math.abs(total - 1), // Market spread/vig
+    yes: y / total,
+    no: n / total,
+    spread: Math.abs(total - 1),
   };
 }
 
-/**
- * Outcome with odds
- */
-export interface OutcomeOdds {
-  name: string;
-  price: number;
-  percentage: string;
+export function extractOutcomeName(question: string, rawOutcomes?: unknown): string {
+  const willWinMatch = RE_WILL_WIN.exec(question);
+  if (willWinMatch) return willWinMatch[1].replace(RE_LEADING_THE, "").trim();
+
+  const reachPriceMatch = RE_REACH_PRICE.exec(question);
+  if (reachPriceMatch) return `$${reachPriceMatch[1]}+`;
+
+  const dipPriceMatch = RE_DIP_PRICE.exec(question);
+  if (dipPriceMatch) return `≤$${dipPriceMatch[1]}`;
+
+  const deportMatch = RE_DEPORT.exec(question);
+  if (deportMatch) {
+    return deportMatch[1]
+      .replace(/,000,000/g, "M")
+      .replace(/,000/g, "K")
+      .replace(/less than /i, "<")
+      .replace(/ or more/i, "+")
+      .trim();
+  }
+
+  const moreOrLessMatch = RE_MORE_OR_LESS.exec(question);
+  if (moreOrLessMatch) {
+    const symbol = moreOrLessMatch[1].toLowerCase() === "more" ? ">" : "<";
+    return `${symbol}${moreOrLessMatch[2].replace(/,000,000/g, "M").replace(/,000/g, "K")}`;
+  }
+
+  const ceoMatch = RE_CEO.exec(question);
+  if (ceoMatch) return `${ceoMatch[1]} (${ceoMatch[2]})`.trim();
+
+  if (rawOutcomes) {
+    try {
+      const parsed = typeof rawOutcomes === "string" ? JSON.parse(rawOutcomes) : rawOutcomes;
+      if (Array.isArray(parsed) && parsed[0] && parsed[0] !== "Yes") {
+        return String(parsed[0]).trim();
+      }
+    } catch {
+      // fall through
+    }
+  }
+
+  return question.length > 30 ? `${question.substring(0, 30)}...` : question;
 }
 
-/**
- * Full event details with all outcomes
- */
-export interface EventDetails {
-  id: string;
-  slug: string;
-  title: string;
-  image?: string;
-  volume24h: number;
-  endDate: string;
-  outcomes: OutcomeOdds[];
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function parseEventOutcomes(eventId: string, event: Record<string, any>): EventDetails {
+  const markets = Array.isArray(event.markets) ? event.markets : [];
+  const outcomes: OutcomeOdds[] = [];
+
+  if (markets.length > 2) {
+    for (const market of markets) {
+      const question = String(market.question || "");
+      const outcomeName = extractOutcomeName(question, market.outcomes);
+      let yesPrice = 0;
+      try {
+        const prices =
+          typeof market.outcomePrices === "string"
+            ? JSON.parse(market.outcomePrices)
+            : market.outcomePrices;
+        const parsed = Number(prices?.[0] ?? 0);
+        yesPrice = Number.isFinite(parsed) ? clampPrice(parsed) : 0;
+      } catch {
+        yesPrice = 0;
+      }
+
+      if (yesPrice > 0.001) {
+        outcomes.push({
+          name: outcomeName,
+          price: yesPrice,
+          percentage: formatOdds(yesPrice),
+        });
+      }
+    }
+    outcomes.sort((a, b) => b.price - a.price);
+  } else if (markets.length > 0) {
+    const market = markets[0];
+    try {
+      const marketOutcomes: string[] =
+        typeof market.outcomes === "string"
+          ? JSON.parse(market.outcomes)
+          : market.outcomes || ["Yes", "No"];
+      const prices =
+        typeof market.outcomePrices === "string"
+          ? JSON.parse(market.outcomePrices)
+          : market.outcomePrices || ["0.5", "0.5"];
+
+      for (let i = 0; i < marketOutcomes.length; i++) {
+        const rawP = Number(prices[i] ?? 0);
+        const price = Number.isFinite(rawP) ? clampPrice(rawP) : 0;
+        outcomes.push({
+          name: marketOutcomes[i],
+          price,
+          percentage: formatOdds(price),
+        });
+      }
+    } catch {
+      // ignore malformed market
+    }
+  }
+
+  return {
+    id: eventId,
+    slug: event.slug || event.ticker || eventId,
+    title: event.title || event.question || "",
+    image: event.image,
+    volume24h: parseSafeVolume(event.volume24hr, event.volume24h, event.volume),
+    endDate: event.endDate || "",
+    outcomes,
+  };
 }
 
-/**
- * Fetch all outcomes for an event from Polymarket
- */
 export async function fetchEventOutcomes(eventId: string): Promise<EventDetails | null> {
   try {
     const res = await fetch(
-      `${POLYMARKET_GAMMA_API}/events/${eventId}`,
+      `${POLYMARKET_GAMMA_API}/events/${encodeURIComponent(eventId)}`,
       { next: { revalidate: 60 } }
     );
-
     if (!res.ok) return null;
-
     const event = await res.json();
-    const markets = event.markets || [];
-    
-    // Extract outcomes from all markets
-    const outcomes: OutcomeOdds[] = [];
-    
-    // Check if this is a multi-market event (like Big 12 Championship with one market per team)
-    const isMultiMarketEvent = markets.length > 2;
-    
-    if (isMultiMarketEvent) {
-      // Multi-outcome market: extract team/option names from each market
-      for (const market of markets) {
-        const question = market.question || "";
-        let outcomeName = "";
-        
-        // Pattern matchers for different question formats
-        // "Will Kansas State win the 2025 Big 12 Championship Game?" -> "Kansas State"
-        // "Will Bitcoin reach $120,000 by December 31, 2025?" -> "$120,000"
-        // "Will Trump deport 250,000-500,000 people?" -> "250K-500K"
-        // "Will Ethereum dip to $3,000 by December 31?" -> "$3,000 (dip)"
-        
-        const willWinMatch = question.match(/Will (.+?) win/i);
-        const reachPriceMatch = question.match(/reach \$?([\d,]+)/i);
-        const dipPriceMatch = question.match(/dip to \$?([\d,]+)/i);
-        const deportMatch = question.match(/deport ([\d,]+-[\d,]+|less than [\d,]+|[\d,]+ or more)/i);
-        const moreOrLessMatch = question.match(/(more|less) than ([\d,]+)/i);
-        
-        if (willWinMatch) {
-          // Remove "the" prefix from team names
-          outcomeName = willWinMatch[1].replace(/^the\s+/i, '');
-        } else if (reachPriceMatch) {
-          outcomeName = `$${reachPriceMatch[1]}+`;
-        } else if (dipPriceMatch) {
-          outcomeName = `≤$${dipPriceMatch[1]}`;
-        } else if (deportMatch) {
-          // Clean up numbers: "250,000-500,000" -> "250K-500K"
-          outcomeName = deportMatch[1]
-            .replace(/,000,000/g, 'M')
-            .replace(/,000/g, 'K')
-            .replace(/less than /i, '<')
-            .replace(/ or more/i, '+');
-        } else if (moreOrLessMatch) {
-          const symbol = moreOrLessMatch[1].toLowerCase() === 'more' ? '>' : '<';
-          outcomeName = `${symbol}${moreOrLessMatch[2].replace(/,000,000/g, 'M').replace(/,000/g, 'K')}`;
-        } else if (question.match(/(.+?) out as (.+?) CEO/i)) {
-          // CEO markets: "Dan Clancy out as Twitch CEO" -> "Dan Clancy (Twitch)"
-          const ceoMatch = question.match(/(.+?) out as (.+?) CEO/i);
-          if (ceoMatch) {
-            outcomeName = `${ceoMatch[1]} (${ceoMatch[2]})`;
-          }
-        } else {
-          // Fallback: try to get from outcomes array if it's not Yes/No
-          try {
-            const marketOutcomes = typeof market.outcomes === 'string' 
-              ? JSON.parse(market.outcomes) 
-              : market.outcomes;
-            if (marketOutcomes && marketOutcomes[0] && marketOutcomes[0] !== "Yes") {
-              outcomeName = marketOutcomes[0];
-            }
-          } catch {}
-          
-          // Last resort: truncate the question
-          if (!outcomeName) {
-            outcomeName = question.length > 30 ? question.substring(0, 30) + '...' : question;
-          }
-        }
-        
-        // Get the YES price (probability of this outcome)
-        let yesPrice = 0;
-        try {
-          const prices = typeof market.outcomePrices === 'string'
-            ? JSON.parse(market.outcomePrices)
-            : market.outcomePrices;
-          yesPrice = parseFloat(prices?.[0] || "0");
-        } catch {}
-        
-        // Only add if we have a meaningful price
-        if (yesPrice > 0.001) {
-          outcomes.push({
-            name: outcomeName.trim(),
-            price: yesPrice,
-            percentage: formatOdds(yesPrice),
-          });
-        }
-      }
-      
-      // Sort by probability (highest first)
-      outcomes.sort((a, b) => b.price - a.price);
-    } else if (markets.length > 0) {
-      // Simple Yes/No market: use actual outcomes from the market
-      const market = markets[0];
-      try {
-        const marketOutcomes = typeof market.outcomes === 'string' 
-          ? JSON.parse(market.outcomes) 
-          : market.outcomes || ["Yes", "No"];
-        const prices = typeof market.outcomePrices === 'string'
-          ? JSON.parse(market.outcomePrices)
-          : market.outcomePrices || ["0.5", "0.5"];
-        
-        for (let i = 0; i < marketOutcomes.length; i++) {
-          const price = parseFloat(prices[i] || "0");
-          outcomes.push({
-            name: marketOutcomes[i], // Use actual outcome name (Yes/No)
-            price,
-            percentage: formatOdds(price),
-          });
-        }
-      } catch {}
-    }
-
-    return {
-      id: eventId,
-      slug: event.slug || event.ticker || eventId,
-      title: event.title || event.question || "",
-      image: event.image,
-      volume24h: parseFloat(event.volume24hr || event.volume || "0"),
-      endDate: event.endDate || "",
-      outcomes,
-    };
+    return parseEventOutcomes(eventId, event);
   } catch (error) {
     console.error("Failed to fetch event outcomes:", error);
     return null;
   }
 }
-

@@ -16,5 +16,11 @@ pub enum ErrorCode {
     YouLost,
     #[msg("Unauthorized access.")]
     Unauthorized,
+    #[msg("Bet amount must be greater than zero.")]
+    InvalidBetAmount,
+    #[msg("Market ID must be 1 to 32 bytes.")]
+    InvalidMarketId,
+    #[msg("Arithmetic overflow or division error.")]
+    MathOverflow,
 }
 

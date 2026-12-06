@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { fetchTopMarkets, getMarketById } from "@/lib/polymarket";
 
+export const dynamic = "force-dynamic";
+
 // GET /api/markets - List all markets
 // GET /api/markets?id=xxx - Get a specific market
 export async function GET(req: Request) {
