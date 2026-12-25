@@ -90,41 +90,7 @@ pub mod truthblink {
         let market = &mut ctx.accounts.market;
         let user_bet = &mut ctx.accounts.user_bet;
 
-        require!(market.resolved, ErrorCode::MarketNotResolved);
-        require!(!user_bet.claimed, ErrorCode::AlreadyClaimed);
-
-        let outcome_yes = market.outcome.ok_or(ErrorCode::MarketNotResolved)?;
-        let total_pool = market.total_yes.checked_add(market.total_no).ok_or(ErrorCode::MathOverflow)?;
-        
-        let payout: u64;
-
-        let winning_total = if outcome_yes { market.total_yes } else { market.total_no };
-        if winning_total == 0 {
-            // Nobody backed the winning side, so refund stakes instead of locking the vault.
-            payout = user_bet.amount_yes
-                .checked_add(user_bet.amount_no)
-                .ok_or(ErrorCode::MathOverflow)?;
-            require!(payout > 0, ErrorCode::YouLost);
-        } else if outcome_yes {
-            // Winner is YES
-            if user_bet.amount_yes > 0 {
-                // Formula: (UserYes / TotalYes) * TotalPool
-                payout = (user_bet.amount_yes as u128)
-                    .checked_mul(total_pool as u128).ok_or(ErrorCode::MathOverflow)?
-                    .checked_div(market.total_yes as u128).ok_or(ErrorCode::MathOverflow)? as u64;
-            } else {
-                return Err(ErrorCode::YouLost.into());
-            }
-        } else {
-             // Winner is NO
-             if user_bet.amount_no > 0 {
-                payout = (user_bet.amount_no as u128)
-                    .checked_mul(total_pool as u128).ok_or(ErrorCode::MathOverflow)?
-                    .checked_div(market.total_no as u128).ok_or(ErrorCode::MathOverflow)? as u64;
-             } else {
-                return Err(ErrorCode::YouLost.into());
-             }
-        }
+        let payout = market.payout_for(user_bet)?;
 
         // Transfer Payout from Vault to User
         let external_id = &market.external_id;
