@@ -98,7 +98,14 @@ pub mod truthblink {
         
         let payout: u64;
 
-        if outcome_yes {
+        let winning_total = if outcome_yes { market.total_yes } else { market.total_no };
+        if winning_total == 0 {
+            // Nobody backed the winning side, so refund stakes instead of locking the vault.
+            payout = user_bet.amount_yes
+                .checked_add(user_bet.amount_no)
+                .ok_or(ErrorCode::MathOverflow)?;
+            require!(payout > 0, ErrorCode::YouLost);
+        } else if outcome_yes {
             // Winner is YES
             if user_bet.amount_yes > 0 {
                 // Formula: (UserYes / TotalYes) * TotalPool
