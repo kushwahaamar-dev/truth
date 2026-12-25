@@ -39,7 +39,6 @@ function Popup() {
 
   return (
     <div className="popup-container">
-      {/* Header */}
       <header className="popup-header">
         <div className="logo">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -50,7 +49,6 @@ function Popup() {
         <div className="badge">BETA</div>
       </header>
 
-      {/* Content */}
       <main className="popup-content">
         <h2>🔥 Trending Markets</h2>
 
@@ -85,7 +83,6 @@ function Popup() {
         )}
       </main>
 
-      {/* Footer */}
       <footer className="popup-footer">
         <button className="footer-btn" onClick={openDashboard}>
           Open Dashboard

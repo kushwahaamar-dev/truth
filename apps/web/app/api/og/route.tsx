@@ -23,7 +23,6 @@ export async function GET(req: NextRequest) {
           fontFamily: "system-ui, sans-serif",
         }}
       >
-        {/* Logo */}
         <div
           style={{
             display: "flex",
@@ -55,7 +54,6 @@ export async function GET(req: NextRequest) {
           </span>
         </div>
 
-        {/* Title */}
         <div
           style={{
             fontSize: "36px",
@@ -70,7 +68,6 @@ export async function GET(req: NextRequest) {
           {title}
         </div>
 
-        {/* Odds */}
         <div
           style={{
             display: "flex",
@@ -116,7 +113,6 @@ export async function GET(req: NextRequest) {
           </div>
         </div>
 
-        {/* Footer */}
         <div
           style={{
             position: "absolute",
