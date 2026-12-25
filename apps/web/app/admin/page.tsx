@@ -69,7 +69,6 @@ export default function AdminDashboard() {
   return (
     <main className="min-h-screen bg-gradient-to-br from-slate-950 via-purple-950/30 to-slate-950 p-8">
       <div className="max-w-2xl mx-auto">
-        {/* Header */}
         <div className="flex items-center gap-4 mb-8">
           <div className="p-3 rounded-xl bg-gradient-to-br from-purple-600 to-cyan-600">
             <svg
@@ -98,7 +97,6 @@ export default function AdminDashboard() {
           </div>
         </div>
 
-        {/* API Key Input */}
         <div className="bg-white/5 border border-white/10 rounded-2xl p-6 mb-6">
           <label className="block text-sm font-medium text-gray-300 mb-2">
             Admin API Key
@@ -112,7 +110,6 @@ export default function AdminDashboard() {
           />
         </div>
 
-        {/* Market ID Input */}
         <div className="bg-white/5 border border-white/10 rounded-2xl p-6 mb-6">
           <label className="block text-sm font-medium text-gray-300 mb-2">
             Market ID
@@ -126,7 +123,6 @@ export default function AdminDashboard() {
           />
         </div>
 
-        {/* Actions */}
         <div className="grid grid-cols-2 gap-4 mb-6">
           <button
             onClick={initializeMarket}
@@ -156,7 +152,6 @@ export default function AdminDashboard() {
           </div>
         </div>
 
-        {/* Result */}
         {result && (
           <div
             className={`p-6 rounded-2xl ${
@@ -178,7 +173,6 @@ export default function AdminDashboard() {
           </div>
         )}
 
-        {/* Instructions */}
         <div className="mt-8 p-6 bg-white/5 border border-white/10 rounded-2xl">
           <h3 className="font-bold text-white mb-4">📖 How to Use</h3>
           <ol className="space-y-2 text-sm text-gray-400">

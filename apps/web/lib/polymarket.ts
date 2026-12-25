@@ -146,5 +146,6 @@ export async function fetchTopMarkets(): Promise<PolyMarket[]> {
 
 export async function getMarketById(marketId: string): Promise<PolyMarket | null> {
   const markets = await fetchTopMarkets();
-  return markets.find((m) => m.id === marketId) || null;
+  // Demo markets are display fallbacks and must never back a real bet.
+  return markets.find((m) => m.id === marketId && !MOCK_MARKETS.includes(m)) || null;
 }

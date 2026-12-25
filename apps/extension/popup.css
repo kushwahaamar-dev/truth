@@ -1,4 +1,3 @@
-/* Popup Styles */
 * {
   margin: 0;
   padding: 0;
@@ -18,7 +17,6 @@ body {
   flex-direction: column;
 }
 
-/* Header */
 .popup-header {
   display: flex;
   align-items: center;
@@ -56,7 +54,6 @@ body {
   color: #9945FF;
 }
 
-/* Content */
 .popup-content {
   flex: 1;
   padding: 16px;
@@ -69,7 +66,6 @@ body {
   margin-bottom: 12px;
 }
 
-/* Loading */
 .loading {
   display: flex;
   flex-direction: column;
@@ -99,7 +95,6 @@ body {
   color: #666;
 }
 
-/* Error */
 .error {
   text-align: center;
   padding: 20px;
@@ -107,7 +102,6 @@ body {
   font-size: 13px;
 }
 
-/* Markets List */
 .markets-list {
   display: flex;
   flex-direction: column;
@@ -149,7 +143,6 @@ body {
   white-space: nowrap;
 }
 
-/* Footer */
 .popup-footer {
   display: flex;
   align-items: center;

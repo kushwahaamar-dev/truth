@@ -15,9 +15,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Missing tweetText" }, { status: 400 });
     }
 
-    console.log(`Matching tweet: ${tweetText.substring(0, 50)}...`);
 
-    // 1. Check Supabase Cache first
     if (tweetId) {
       const cached = await getCachedMapping(tweetId);
       if (cached) {
@@ -41,19 +39,15 @@ export async function POST(req: Request) {
       }
     }
 
-    // 2. Fetch Active Markets
     const markets = await fetchTopMarkets();
 
-    // 3. AI Match
     const match = await findMatchingMarket(tweetText, markets);
 
     if (match) {
-      // 4. Cache the mapping
       if (tweetId) {
         await setCachedMapping(tweetId, tweetText, match.id, match.question);
       }
 
-      // 5. Fetch live odds
       const odds = await fetchMarketOdds(match.id);
 
       return NextResponse.json({

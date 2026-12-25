@@ -34,7 +34,6 @@ export default function Home() {
 
   return (
     <main className="min-h-screen bg-gradient-to-br from-slate-950 via-purple-950 to-slate-950">
-      {/* Hero Section */}
       <div className="relative overflow-hidden">
         <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-purple-900/20 via-transparent to-transparent" />
         <div className="absolute inset-0">
@@ -87,7 +86,6 @@ export default function Home() {
         </div>
       </div>
 
-      {/* How it Works */}
       <section className="py-20 border-t border-white/5">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <h2 className="text-3xl font-bold text-center text-white mb-12">
@@ -136,7 +134,6 @@ export default function Home() {
         </div>
       </section>
 
-      {/* Markets Section */}
       <section id="markets" className="py-20 border-t border-white/5">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <h2 className="text-3xl font-bold text-center text-white mb-4">
@@ -166,7 +163,6 @@ export default function Home() {
                     )
                   }
                 >
-                  {/* Market Image */}
                   <div className="h-32 bg-gradient-to-br from-purple-900/50 to-cyan-900/50 flex items-center justify-center">
                     <span className="text-5xl">
                       {market.question.includes("Bitcoin")
@@ -228,7 +224,6 @@ export default function Home() {
         </div>
       </section>
 
-      {/* Footer */}
       <footer className="py-12 border-t border-white/5">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex flex-col md:flex-row items-center justify-between gap-4">

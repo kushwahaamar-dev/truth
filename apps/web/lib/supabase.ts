@@ -1,6 +1,6 @@
 import { createClient, SupabaseClient } from "@supabase/supabase-js";
 
-// Initialize Supabase client (optional - for caching)
+// Optional, only used for caching
 let supabase: SupabaseClient | null = null;
 
 export function getSupabase(): SupabaseClient | null {
@@ -18,7 +18,6 @@ export function getSupabase(): SupabaseClient | null {
   return supabase;
 }
 
-// Types for cached data
 export interface CachedMarketMapping {
   id: string;
   tweet_id: string;
@@ -41,7 +40,6 @@ export interface CachedMarketData {
   updated_at: string;
 }
 
-// Cache tweet -> market mappings
 export async function getCachedMapping(
   tweetId: string
 ): Promise<CachedMarketMapping | null> {
@@ -90,7 +88,6 @@ export async function setCachedMapping(
   }
 }
 
-// Cache market odds data
 export async function getCachedMarketOdds(
   marketId: string
 ): Promise<CachedMarketData | null> {

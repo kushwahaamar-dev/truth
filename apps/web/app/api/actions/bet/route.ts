@@ -188,7 +188,15 @@ export const POST = async (req: Request) => {
       );
     }
 
-    const sideBoolean = side.toLowerCase() === "yes";
+    // The on-chain market is binary, so an outcome name cannot be mapped to a side.
+    const sideLower = side.toLowerCase();
+    if (sideLower !== "yes" && sideLower !== "no") {
+      return Response.json(
+        { message: `Unsupported side "${side}": only YES or NO bets are supported` } as ActionError,
+        { status: 400, headers }
+      );
+    }
+    const sideBoolean = sideLower === "yes";
 
     const placeBetIx = await program.methods
       .placeBet(new BN(amount), sideBoolean)

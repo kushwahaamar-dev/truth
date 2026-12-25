@@ -52,11 +52,8 @@ export default function BlinkPreview() {
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-slate-950 via-purple-950/50 to-slate-950 flex items-center justify-center p-4">
-      {/* Mobile-optimized Blink Card */}
       <div className="w-full max-w-md">
-        {/* Card */}
         <div className="bg-slate-900/80 backdrop-blur-xl border border-white/10 rounded-3xl overflow-hidden shadow-2xl shadow-purple-500/10">
-          {/* Header Image */}
           <div className="relative h-48 sm:h-56 bg-gradient-to-br from-purple-600/50 to-cyan-600/50">
             {market?.icon && (
               <img
@@ -67,7 +64,6 @@ export default function BlinkPreview() {
             )}
             <div className="absolute inset-0 bg-gradient-to-t from-slate-900 to-transparent" />
             
-            {/* Badge */}
             <div className="absolute top-4 left-4 flex items-center gap-2 px-3 py-1.5 rounded-full bg-black/40 backdrop-blur-sm border border-white/10">
               <span className="relative flex h-2 w-2">
                 <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-green-400 opacity-75" />
@@ -76,7 +72,6 @@ export default function BlinkPreview() {
               <span className="text-xs font-medium text-white">Live Market</span>
             </div>
 
-            {/* Logo */}
             <div className="absolute top-4 right-4 text-white/80">
               <svg viewBox="0 0 24 24" className="w-8 h-8" fill="none" stroke="currentColor" strokeWidth="2">
                 <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z" />
@@ -84,21 +79,17 @@ export default function BlinkPreview() {
             </div>
           </div>
 
-          {/* Content */}
           <div className="p-6 space-y-6">
-            {/* Title */}
             <h1 className="text-xl sm:text-2xl font-bold text-white leading-tight">
               {market?.title}
             </h1>
 
-            {/* Description */}
             {market?.description && (
               <p className="text-sm text-gray-400 whitespace-pre-line">
                 {market.description}
               </p>
             )}
 
-            {/* Odds Display */}
             <div className="grid grid-cols-2 gap-3">
               <button
                 onClick={() => setSelectedSide("yes")}
@@ -139,7 +130,6 @@ export default function BlinkPreview() {
               </button>
             </div>
 
-            {/* Amount Input */}
             {selectedSide && (
               <div className="space-y-3 animate-in fade-in slide-in-from-top-2 duration-200">
                 <label className="block text-sm font-medium text-gray-300">
@@ -156,7 +146,6 @@ export default function BlinkPreview() {
                   />
                 </div>
 
-                {/* Quick amounts */}
                 <div className="flex gap-2">
                   {[5, 10, 25, 50, 100].map((val) => (
                     <button
@@ -171,7 +160,6 @@ export default function BlinkPreview() {
               </div>
             )}
 
-            {/* Action Button */}
             <a
               href={getDialectUrl()}
               target="_blank"
@@ -189,7 +177,6 @@ export default function BlinkPreview() {
                 : "Open in Wallet →"}
             </a>
 
-            {/* Footer */}
             <div className="flex items-center justify-center gap-2 pt-2">
               <span className="text-xs text-gray-500">Powered by</span>
               <span className="text-xs font-bold bg-gradient-to-r from-purple-400 to-cyan-400 bg-clip-text text-transparent">
@@ -200,7 +187,6 @@ export default function BlinkPreview() {
           </div>
         </div>
 
-        {/* Mobile hint */}
         <p className="text-center text-xs text-gray-500 mt-4">
           Connect your Solana wallet to place bets
         </p>

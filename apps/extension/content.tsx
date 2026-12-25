@@ -8,16 +8,13 @@ export const config: PlasmoCSConfig = {
   all_frames: true,
 };
 
-// Configuration - Using Cloudflare tunnel to bypass ad blockers
-const API_BASE = process.env.PLASMO_PUBLIC_API_URL || "https://macro-precisely-dome-statement.trycloudflare.com";
+const API_BASE = process.env.PLASMO_PUBLIC_API_URL || "http://localhost:3000";
 
-// Helper to find tweet text
 const getTweetText = (article: HTMLElement): string | null => {
   const textNode = article.querySelector('[data-testid="tweetText"]');
   return textNode ? textNode.textContent : null;
 };
 
-// Extract tweet ID from article element
 const getTweetId = (article: HTMLElement): string | null => {
   const timeElement = article.querySelector("time");
   const linkElement = timeElement?.closest("a");
@@ -56,28 +53,16 @@ interface MatchResult {
   };
 }
 
-// Process a single tweet
 const processTweet = async (article: HTMLElement) => {
-  // Skip if already processed
   if (article.dataset.truthblinkProcessed) return;
   article.dataset.truthblinkProcessed = "true";
 
   const text = getTweetText(article);
-  if (!text) {
-    console.log("🔍 TruthBlink: No text found in tweet");
-    return;
-  }
-  
-  if (text.length < 15) {
-    console.log("🔍 TruthBlink: Tweet too short:", text.substring(0, 30));
-    return;
-  }
+  if (!text || text.length < 15) return;
 
   const tweetId = getTweetId(article);
-  console.log(`🔍 TruthBlink: Processing tweet ${tweetId}: "${text.substring(0, 50)}..."`);
 
   try {
-    // Use /api/search-market as specified in the plan
     const response = await fetch(`${API_BASE}/api/search-market`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -85,12 +70,11 @@ const processTweet = async (article: HTMLElement) => {
     });
 
     if (!response.ok) {
-      console.log(`🔍 TruthBlink: API error ${response.status} for tweet ${tweetId}`);
+      console.warn(`🔍 TruthBlink: API error ${response.status} for tweet ${tweetId}`);
       return;
     }
 
     const data: MatchResult = await response.json();
-    console.log(`🔍 TruthBlink: API response for "${text.substring(0, 30)}...":`, data.found ? `MATCHED: ${data.question}` : "No match");
 
     if (data.found && data.marketId) {
       const blinkUrl =
@@ -103,12 +87,10 @@ const processTweet = async (article: HTMLElement) => {
   }
 };
 
-// Inject the Bet button into the tweet's action bar
 const injectButton = (article: HTMLElement, data: MatchResult) => {
   const actionGroup = article.querySelector('[role="group"]');
   if (!actionGroup) return;
 
-  // Check if button already exists
   if (actionGroup.querySelector(".tb-bet-container")) return;
 
   const container = document.createElement("div");
@@ -127,7 +109,6 @@ const injectButton = (article: HTMLElement, data: MatchResult) => {
   );
 };
 
-// Bet Button Component
 const BetButton = ({
   blinkUrl,
   question,
@@ -149,12 +130,9 @@ const BetButton = ({
     e.preventDefault();
     e.stopPropagation();
 
-    // Build Dialect Blink URL
     const dialectUrl = `https://dial.to/?action=solana-action:${encodeURIComponent(
       blinkUrl
     )}`;
-    
-    console.log("🎯 TruthBlink: Opening Dialect URL:", dialectUrl);
     
     // Try multiple methods to open the URL
     try {
@@ -172,7 +150,6 @@ const BetButton = ({
       const newWindow = window.open(dialectUrl, '_blank');
       if (!newWindow) {
         // If popup blocked, navigate directly
-        console.log("🎯 TruthBlink: Popup blocked, navigating directly");
         window.location.href = dialectUrl;
       }
     }
@@ -348,7 +325,6 @@ const queueTweet = (article: HTMLElement) => {
   }
 };
 
-// Mutation Observer to detect new tweets
 const observer = new MutationObserver((mutations) => {
   for (const mutation of mutations) {
     for (const node of mutation.addedNodes) {
@@ -364,20 +340,12 @@ const observer = new MutationObserver((mutations) => {
   }
 });
 
-// Initialize observer when page loads
 const init = () => {
-  console.log("🎯 TruthBlink Extension Loaded");
-  console.log("🎯 API Base:", API_BASE);
-  
-  // Process existing tweets immediately
   const articles = document.querySelectorAll("article");
-  console.log(`🎯 Found ${articles.length} tweets on page`);
-  
   articles.forEach((article) => {
     queueTweet(article as HTMLElement);
   });
 
-  // Watch for new tweets
   observer.observe(document.body, {
     childList: true,
     subtree: true,
@@ -387,7 +355,6 @@ const init = () => {
   setInterval(() => {
     const newArticles = document.querySelectorAll("article:not([data-truthblink-processed])");
     if (newArticles.length > 0) {
-      console.log(`🎯 Found ${newArticles.length} new tweets`);
       newArticles.forEach((article) => {
         queueTweet(article as HTMLElement);
       });
@@ -395,7 +362,6 @@ const init = () => {
   }, 2000); // Check every 2 seconds
 };
 
-// Start when DOM is ready
 if (document.readyState === "loading") {
   document.addEventListener("DOMContentLoaded", init);
 } else {
